@@ -196,6 +196,8 @@ canvas.chart{width:100%;height:150px;background:var(--panel);border:1px solid va
 
     <h2 class="sect">Bildirimler</h2>
     <div class="setgroup">
+      <div class="setrow"><div class="lbl">Bildirim izni durumu<small id="notifStatusTxt">kontrol ediliyor…</small></div><button class="chip" id="notifAskBtn" onclick="askNotif()">İzin İste</button></div>
+      <div class="setrow"><div class="lbl">Test bildirimi<small>Telefonunda bildirim görünüyor mu?</small></div><button class="chip" onclick="sendTest()">🧪 Gönder</button></div>
       <div class="setrow"><div class="lbl">Telefon bildirimi<small>Tarama sonrası bildirim gönder</small></div><div class="switch on" data-sw="push"></div></div>
       <div class="setrow"><div class="lbl">Sessiz saatler<small>23:00 – 07:00 arası bildirim sessiz</small></div><div class="switch on" data-sw="silent"></div></div>
     </div>
@@ -305,7 +307,7 @@ function genSites(bestKey,price){
 
 /* ---------- RENDER ---------- */
 function bestSite(p){ return [...p.sites].sort((a,b)=>a.p-b.p)[0]; }
-function renderAll(){ renderHome(); renderDeals(); renderNotif(); renderSet(); renderStats(); }
+function renderAll(){ renderHome(); renderDeals(); renderNotif(); renderSet(); renderStats(); renderNotifStatus(); }
 function renderStats(){
   stCount.textContent=db.products.length;
   stDrop.textContent=db.products.filter(p=>p.old&&p.price<p.old).length;
@@ -517,13 +519,44 @@ renderAll();
 if("serviceWorker" in navigator){
   navigator.serviceWorker.register("./sw.js").catch(()=>{});
   navigator.serviceWorker.ready.then(()=>{
-    if(Notification.permission==="default"){
-      document.body.addEventListener("click", function askOnce(){
-        Notification.requestPermission().then(()=>{});
-        document.body.removeEventListener("click", askOnce);
-      }, {once:true});
-    }
+    try{
+      if(typeof Notification!=="undefined" && Notification.permission==="default"){
+        document.body.addEventListener("click", function askOnce(){
+          try{ Notification.requestPermission().then(()=>renderNotifStatus()); }catch(e){}
+          document.body.removeEventListener("click", askOnce);
+        }, {once:true});
+      }
+    }catch(e){}
   });
+}
+function renderNotifStatus(){
+  const el=document.getElementById("notifStatusTxt"), btn=document.getElementById("notifAskBtn");
+  if(!el) return;
+  if(typeof Notification==="undefined"){
+    el.textContent="Bu ortam bildirim API'sini desteklemiyor — uygulamayı ana ekrandaki simgeden aç (iOS 16.4+).";
+    btn.style.display="none"; return;
+  }
+  const p=Notification.permission;
+  el.textContent = p==="granted" ? "✅ İzin verildi — bildirimler açık" :
+                   p==="denied"  ? "🚫 Reddedilmiş — iPhone Ayarlar → Bildirimler → FiyatBekçim'den aç" :
+                                   "⏳ Henüz izin sorulmadı — 'İzin İste' butonuna bas";
+  btn.style.display = p==="default" ? "" : "none";
+}
+function askNotif(){
+  if(typeof Notification==="undefined"){ toast("Bu ortam bildirim desteklemiyor — ana ekran simgesinden aç"); return; }
+  Notification.requestPermission().then(p=>{
+    renderNotifStatus();
+    toast(p==="granted"?"✅ Bildirim izni verildi":"Sonuç: "+p);
+    if(p==="granted") setTimeout(sendTest,400);
+  }).catch(e=>toast("İzin istenemedi: "+e.message));
+}
+function sendTest(){
+  const opt={body:"Test bildirimi geldiysen her şey hazır ✅",icon:"./icon-192.png",badge:"./icon-192.png"};
+  if("serviceWorker" in navigator){
+    navigator.serviceWorker.ready.then(r=>r.showNotification("FiyatBekçim",opt)).catch(()=>{
+      try{ new Notification("FiyatBekçim",opt); }catch(e){ toast("Bildirim gösterilemedi: "+e.message); }
+    });
+  } else { try{ new Notification("FiyatBekçim",opt);}catch(e){ toast("Bildirim gösterilemedi"); } }
 }
 </script>
 </body>
