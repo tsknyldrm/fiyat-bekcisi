@@ -283,7 +283,7 @@ function hist(base, pts){ // son pts gün için hafif dalgalı geçmiş üret
 function seed(){
   const mk=(id,name,emoji,siteKey,price,old,lowest,tgt,mode,brand,link)=>({
     id,name,emoji,siteKey,price,old,lowest,history:hist(price,14),tgt,mode,brand,link,
-    sites:genSites(siteKey,price), lastDrop:null
+    sites:genSites(siteKey,price), lastDrop:null, demo:true
   });
   db.products=[
     mk("p1","Samsung Galaxy Buds3 Pro Kablosuz Kulaklık","🎧","hepsiburada",2899,3499,2899,3000,"target","Samsung"),
@@ -301,9 +301,10 @@ function seed(){
 }
 function genSites(bestKey,price){
   const keys=Object.keys(SITES).filter(k=>k!==bestKey).sort(()=>Math.random()-.5).slice(0,3);
-  return keys.map(k=>({k,p:Math.round(price*(1.02+Math.random()*.14))})).concat([{k:bestKey,p:price}])
+  return keys.map(k=>({k,n:SITES[k].n,p:Math.round(price*(1.02+Math.random()*.14))})).concat([{k:bestKey,n:SITES[bestKey].n,p:price}])
     .map(s=>({...s,h:hist(s.p,14)}));
 }
+function siteName(s,p){ return s.n || (s.k==="wc" ? (p?p.brand:"")+" resmi sitesi" : (SITES[s.k]?SITES[s.k].n:s.k)); }
 
 /* ---------- RENDER ---------- */
 function bestSite(p){ return [...p.sites].sort((a,b)=>a.p-b.p)[0]; }
@@ -330,10 +331,10 @@ function renderHome(){
   emptyBox.classList.toggle("hidden",db.products.length>0);
   el.innerHTML = db.products.map(p=>{
     const bs=bestSite(p), d=dropPct(p);
-    const siteTxt = bs.k==="wc" ? (p.brand+" resmi sitesi") : SITES[bs.k].n;
+    const siteTxt = siteName(bs,p);
     return `<div class="card" onclick="openDetail('${p.id}')">
       <div class="row">${thumbHtml(p)}
-        <div class="pinfo"><div class="pname">${p.name}</div><div class="psite">En iyi: ${siteTxt}</div>
+        <div class="pinfo"><div class="pname">${p.name}</div><div class="psite">En iyi: ${siteTxt} · ${p.demo?"örnek veri":(p.live?"canlı ✓":(p.fail?"⚠️ "+p.fail:"bekleniyor"))}</div>
           ${d?`<span class="dropbadge">▼ %${d} düştü</span>`:""}</div>
         <div class="pricebox"><div class="price ${d?"":"normal"}">${TL(bs.p)}</div>
           ${d?`<div class="oldprice">${TL(p.old)}</div>`:""}</div></div>
@@ -349,7 +350,7 @@ function renderDeals(){
     const near = bs.p<=p.tgt;
     return `<div class="deal" onclick="openDetail('${p.id}')"><div class="row">${thumbHtml(p)}
       <div class="pinfo"><div class="pname">${p.name}</div>
-      <div class="psite">${(bs.k==="wc"?p.brand+" resmi sitesi":SITES[bs.k].n)} · %${d} indirim${near?" · 🎯 hedefinin altında!":""}</div></div>
+      <div class="psite">${siteName(bs,p)} · %${d} indirim${near?" · 🎯 hedefinin altında!":""}</div></div>
       <div class="pricebox"><div class="price">${TL(bs.p)}</div><div class="oldprice">${TL(p.old)}</div></div>
       </div></div>`;}).join("")
   : `<div class="empty"><div class="big">🔍</div>Aktif indirim yok — taramalarda bulunca burada listelerim.</div>`;
@@ -413,7 +414,8 @@ function addProduct(){
   db.products.unshift(p); save();
   closeSheet(); fName.value=fLink.value=fTarget.value=""; sheetImg=null; imgPrev.innerHTML="📷";
   renderAll(); showScreen("home");
-  toast("✓ Takibe alındı — sıradaki taramada kontrol edilecek");
+  toast("✓ Takibe alındı — ilk fiyatlar okunuyor…");
+  fetchRealPrice(p);
 }
 
 /* ---------- DETAY ---------- */
@@ -439,10 +441,10 @@ function openDetail(id){
    <div class="dmeta" style="padding:2px 14px">
     ${[...p.sites].sort((a,b)=>a.p-b.p).map((s,i)=>`
       <div class="siterow"><div><span class="sp ${i===0?"best":""}">${TL(s.p)}</span>
-        <div class="sd">${s.k==="wc"?p.brand+" resmi sitesi":SITES[s.k].n}${i===0?" · en iyi":""}</div></div>
-        <button class="openlink" onclick="toast('Nihai sürümde site açılacak')">Aç ↗</button></div>`).join("")}
+        <div class="sd">${siteName(s,p)}${i===0?" · en iyi":""}</div></div>
+        ${(p.akUrl||p.link)?`<button class="openlink" onclick="window.open('${(p.akUrl||p.link)}','_blank')">Aç ↗</button>`:""}</div>`).join("")}
    </div>
-   <button class="btn sec" onclick="runScanFor('${p.id}')">🔍 Şimdi Tara (demo)</button>
+   <button class="btn sec" onclick="runScanFor('${p.id}')">🔍 Şimdi Tara</button>
    <button class="delbtn" onclick="delProduct()">Bu ürünü takipten çıkar</button>`;
   showScreen("detail");
   requestAnimationFrame(()=>drawChart(p));
@@ -469,36 +471,192 @@ function drawChart(p){
   g.fillStyle="#34d399"; g.beginPath(); g.arc(X(h.length-1),Y(h[h.length-1]),4,0,7); g.fill();
 }
 
-/* ---------- SCAN SIMÜLASYONU ---------- */
-let scanning=false;
-function runScan(){
-  if(scanning)return; scanning=true;
-  scanBtn.classList.add("spin"); scanBtn.textContent="🔄 Taranıyor…";
-  setTimeout(()=>{
-    let drops=0;
-    db.products.forEach(p=>{
-      const bs=bestSite(p), old=bs.p;
-      const delta=Math.random();
-      if(delta<0.45){ // %45 olasılıkla düşüş simülasyonu
-        const np=Math.max(Math.round(old*(0.93+Math.random()*0.05)),50);
-        bs.p=np; p.price=np; p.history.push(np); if(p.history.length>14)p.history.shift();
-        if(np<p.lowest)p.lowest=np;
-        if(np<old){ drops++;
-          const siteName=bs.k==="wc"?p.brand+" resmi sitesi":SITES[bs.k].n;
-          if(p.mode==="drop"){
-            db.notifs.unshift({ic:"g",t:`<b>${p.name}</b> ${TL(old)} → <b style="color:var(--green)">${TL(np)}</b> — ${siteName}`,d:"az önce · her düşüş bildirimi"});
-          } else if(np<=p.tgt && old>p.tgt){
-            db.notifs.unshift({ic:"a",t:`🎯 <b>${p.name}</b> hedefinin altına indi: <b style="color:var(--green)">${TL(np)}</b> (hedef ${TL(p.tgt)})`,d:"az önce"});
-          }
+/* ---------- GERÇEK FİYAT MOTORU ----------
+   iPhone'dan siteye doğrudan istek tarayıcı güvenliğiyle (CORS) engellenir.
+   Ücretsiz aracı servisler (AÇIK kaynak proxy'ler) üzerinden ürün sayfası HTML'i çekilir,
+   sayfanın içindeki RESMİ fiyat verisi (JSON-LD — Google'ın standart veri şeması) okunur.
+   Bu yöntem ekran görüntüsü/screenshot değil, sitenin kendi ilan ettiği fiyat verisini okur. */
+const PROXIES=[
+  u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u),
+  u=>"https://api.codetabs.com/v1/proxy?quest="+encodeURIComponent(u),
+  u=>"https://corsproxy.io/?url="+encodeURIComponent(u),
+];
+const sleep = ms=>new Promise(r=>setTimeout(r,ms));
+async function fetchText(url){
+  for(const px of PROXIES){
+    try{
+      const ctl=new AbortController(), t=setTimeout(()=>ctl.abort(),14000);
+      const r=await fetch(px(url),{signal:ctl.signal,headers:{Accept:"text/html"}});
+      clearTimeout(t);
+      if(!r.ok) continue;
+      const txt=await r.text();
+      if(txt && txt.length>800) return txt;
+    }catch(e){ /* sıradaki aracıyı dene */ }
+  }
+  throw new Error("aracılar");
+}
+function parseNum(s){
+  s=String(s).trim();
+  if(s.includes(",")&&s.includes(".")) s = s.lastIndexOf(",")>s.lastIndexOf(".") ? s.replace(/\./g,"").replace(",",".") : s.replace(/,/g,"");
+  else if(s.includes(",")) s=s.replace(",",".");
+  return parseFloat(s);
+}
+function parsePrice(html){
+  // 1) JSON-LD: sitelerin resmi ürün/fiyat ilanı (en güvenilir kaynak)
+  const blocks=html.match(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)||[];
+  for(const blk of blocks){
+    try{
+      let j=JSON.parse(blk.replace(/<script[^>]*>|<\/script>/gi,"").trim());
+      const items=[].concat(j).concat(j&&j["@graph"]?j["@graph"]:[]);
+      for(const it of items){
+        if(it && /(?:^|\/)Product$/i.test(String(it["@type"]||""))){
+          let of=it.offers; if(Array.isArray(of)) of=of[0];
+          if(of && of.price!=null){ const v=parseNum(of.price); if(isFinite(v)&&v>0) return {price:v,name:it.name}; }
+          if(of && of.lowPrice!=null){ const v=parseNum(of.lowPrice); if(isFinite(v)&&v>0) return {price:v,name:it.name}; }
         }
       }
-    });
-    db.notifs=db.notifs.slice(0,30);
-    lastScan.textContent=`Son tarama: az önce (demo) — ${db.products.length} ürün kontrol edildi, ${drops} düşüş bulundu`;
-    save(); renderAll(); scanning=false;
-    scanBtn.classList.remove("spin"); renderStats();
-    toast(drops? `📉 ${drops} üründe fiyat düşüşü bulundu` : "Fiyatlar aynı — bir sonraki tarama "+db.times[db.times.length-1]);
-  },1200);
+    }catch(e){}
+  }
+  // 2) Yaygın site içi JSON alanları
+  let mm=html.match(/"salePrice"\s*:\s*"?([\d.,]+)/i)||html.match(/"sellingPrice"\s*:\s*"?([\d.,]+)/i)||html.match(/"price"\s*:\s*"?([\d]+(?:[.,]\d+)?)"/i);
+  if(mm){ const v=parseNum(mm[1]); if(isFinite(v)&&v>1) return {price:v}; }
+  return null;
+}
+/* Akakçe: Türkçe fiyat karşılaştırma sitesi — ürün sayfasında TÜM satıcıların
+   fiyatları gömülü JSON olarak bulunur (genel, herkese açık veri).
+   Böylece tek istekte Trendyol+Hepsiburada+N11+… fiyatları geliri. */
+function decEnt(s){ const t=document.createElement("textarea"); t.innerHTML=s; return t.value; }
+function akSellers(html){
+  const t = decEnt(html).replace(/\\+/g,"");
+  const rows=[...t.matchAll(/"price":\[0,([\d.]+)\][\s\S]{0,260}?"vdName":\[0,"([^"]{2,60})"/g)];
+  const best={};
+  for(const m of rows){
+    const price=parseFloat(m[1]); const vd=m[2].trim();
+    if(!isFinite(price)||price<=1) continue;
+    if(!best[vd]||price<best[vd].p) best[vd]={p:price};
+  }
+  const byName={};
+  for(const [n,v] of Object.entries(best)){
+    if(v.p<=50) continue;
+    const clean=n.replace(/ (Premium|Market|Plus|Resmi Mağaza|Güvenli Gönderi|Hızlı Gönderi)$/i,"");
+    if(!byName[clean]||v.p<byName[clean].p) byName[clean]=v;
+  }
+  return Object.entries(byName)
+    .map(([n,v])=>({k:n.toLowerCase().replace(/[^a-z0-9]+/g,"-").slice(0,28),n,p:Math.round(v.p)}))
+    .sort((a,b)=>a.p-b.p).slice(0,10);
+}
+async function akSearchUrl(name){
+  const s=await fetchText("https://www.akakce.com/arama/?q="+encodeURIComponent(name));
+  const m=decEnt(s).match(/\/[a-z0-9\-]+\/[a-z0-9\-]+,\d+\.html/g);
+  if(!m) throw new Error("akakce bulunamadı");
+  const u=m.find(x=>x.includes("-fiyati,"))||m[0];
+  return "https://www.akakce.com"+u;
+}
+function applyRealPrice(p,pr,siteNm){
+  const bs=bestSite(p), old=bs.p;
+  bs.p=pr.price; p.price=pr.price; p.live=true; p.lastCheck=Date.now();
+  p.history.push(pr.price); if(p.history.length>14)p.history.shift();
+  if(pr.price<p.lowest)p.lowest=pr.price;
+  if(p.firstOk && pr.price<old){
+    if(p.mode==="drop")
+      db.notifs.unshift({ic:"g",t:`<b>${p.name}</b> ${TL(old)} → <b style="color:var(--green)">${TL(pr.price)}</b> — ${siteNm}`,d:"gerçek tarama · her düşüş bildirimi",push:true});
+    else if(pr.price<=p.tgt && old>p.tgt)
+      db.notifs.unshift({ic:"a",t:`🎯 <b>${p.name}</b> hedefinin altına indi: <b style="color:var(--green)">${TL(pr.price)}</b> (hedef ${TL(p.tgt)})`,d:"gerçek tarama",push:true});
+  }
+  p.firstOk=true;
+}
+function applySellers(p,sellers){
+  const old = bestSite(p) ? bestSite(p).p : null;
+  const oldMap={}; p.sites.forEach(s=>oldMap[s.k]=s);
+  p.sites = sellers.map(s=>{
+    const oh = oldMap[s.k] ? oldMap[s.k].h : [];
+    return {k:s.k, n:s.n, p:s.p, h:[...oh, s.p].slice(-14)};
+  });
+  const bs=bestSite(p);
+  p.price=bs.p; p.live=true; p.lastCheck=Date.now();
+  p.history.push(bs.p); if(p.history.length>14)p.history.shift();
+  if(bs.p<p.lowest)p.lowest=bs.p;
+  if(p.firstOk && old && bs.p<old){
+    if(p.mode==="drop")
+      db.notifs.unshift({ic:"g",t:`<b>${p.name}</b> ${TL(old)} → <b style="color:var(--green)">${TL(bs.p)}</b> — ${bs.n}`,d:"gerçek tarama · "+p.sites.length+" satıcı kontrol edildi",push:true});
+    else if(bs.p<=p.tgt && old>p.tgt)
+      db.notifs.unshift({ic:"a",t:`🎯 <b>${p.name}</b> hedefinin altına indi: <b style="color:var(--green)">${TL(bs.p)}</b> (hedef ${TL(p.tgt)}) — ${bs.n}`,d:"gerçek tarama",push:true});
+  }
+  p.firstOk=true;
+}
+async function fetchRealPrice(p){
+  try{
+    // 1) Kullanıcının kendi linki doğrudan mağaza sayfasıysa: önce oradan oku
+    if(p.link && !/akakce\.com/.test(p.link)){
+      try{
+        const html=await fetchText(p.link);
+        const pr=parsePrice(html);
+        if(pr){
+          let s=p.sites.find(x=>x.k===p.siteKey);
+          if(!s){ s={k:p.siteKey,n:SITES[p.siteKey]?SITES[p.siteKey].n:p.siteKey,p:pr.price,h:[pr.price]}; p.sites.push(s); }
+          applyRealPrice(p,pr,s.n);
+        }
+      }catch(e){ /* mağaza engelledi — Akakçe'ye geçeceğiz */ }
+    }
+    // 2) Akakçe: ürün sayfasını bul (link akakce'yse direkt, değilse ada göre ara)
+    const akUrl = (p.akUrl || (p.link && /akakce\.com\/[a-z0-9\-]+\/[a-z0-9\-]+,\d+/.test(p.link) ? p.link : null))
+      || await akSearchUrl(p.liveName || p.name);
+    p.akUrl=akUrl;
+    const tp=await fetchText(akUrl);
+    const sellers=akSellers(tp);
+    if(!sellers.length) throw new Error("satıcı verisi yok");
+    applySellers(p,sellers);
+    p.fail=null; return true;
+  }catch(e){
+    p.live=false;
+    p.fail = p.link || p.akUrl ? "şimdilik ulaşılamadı" : "akakce'de bulunamadı";
+    return false;
+  }finally{ save(); renderAll(); }
+}
+/* Demo ürünlerde simülasyon, gerçek linkli ürünlerde canlı çekim */
+let scanning=false;
+async function runScan(){
+  if(scanning)return; scanning=true;
+  scanBtn.classList.add("spin"); scanBtn.textContent="🔄 Taranıyor…";
+  let drops=0,live=0,fail=0;
+  for(const p of db.products){
+    if(!p.demo){
+      const ok=await fetchRealPrice(p);
+      ok?live++:fail++;
+      if(p.live && p.price<p.history[p.history.length-2])drops++;
+      await sleep(900); // sitelere nazik davran: ürünler arası bekle
+    } else {
+      const bs=bestSite(p), old=bs.p;
+      if(Math.random()<0.45){
+        const np=Math.max(Math.round(old*(0.93+Math.random()*0.05)),50);
+        if(applyRealPriceDemo(p,np,bs,old)) drops++;
+      }
+    }
+  }
+  db.notifs=db.notifs.slice(0,30);
+  pushLiveNotifs();
+  lastScan.textContent=`Son tarama: ${new Date().toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit"})} — ${live} canlı, ${db.products.filter(p=>p.demo).length} örnek, ${fail} erişilemedi`;
+  save(); renderAll(); scanning=false; renderStats();
+  toast(live||fail ? `🔍 ${live} üründen güncel fiyat alındı${fail?" · "+fail+" site yanıt vermedi":""}` : "Örnek ürünler tarandı — gerçek ürün ekleyince canlı fiyat gelir");
+}
+function applyRealPriceDemo(p,np,bs,old){
+  bs.p=np; p.price=np; p.history.push(np); if(p.history.length>14)p.history.shift();
+  if(np<p.lowest)p.lowest=np;
+  const siteName=bs.k==="wc"?p.brand+" resmi sitesi":SITES[bs.k].n;
+  if(p.mode==="drop") db.notifs.unshift({ic:"g",t:`<b>${p.name}</b> ${TL(old)} → <b style="color:var(--green)">${TL(np)}</b> — ${siteName} (örnek)`,d:"demo tarama"});
+  else if(np<=p.tgt&&old>p.tgt) db.notifs.unshift({ic:"a",t:`🎯 <b>${p.name}</b> hedef altında: ${TL(np)} (örnek)`,d:"demo tarama"});
+  return true;
+}
+function pushLiveNotifs(){
+  const fresh=db.notifs.filter(n=>n.push); if(!fresh.length)return;
+  const f=fresh[0];
+  try{
+    if(typeof Notification!=="undefined" && Notification.permission==="granted"){
+      const body=f.t.replace(/<[^>]+>/g,"");
+      if("serviceWorker" in navigator) navigator.serviceWorker.ready.then(r=>r.showNotification("📉 FiyatBekçim",{body,icon:"./icon-192.png"}));
+    }
+  }catch(e){}
+  db.notifs.forEach(n=>delete n.push);
 }
 function runScanFor(id){ runScan(); }
 
