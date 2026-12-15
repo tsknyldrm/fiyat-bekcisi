@@ -1,5 +1,5 @@
 /* FiyatBekçim service worker — çevrimdışı çalışma + güncelleme */
-const CACHE = "fb-v2";
+const CACHE = "fb-v3";
 const CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"];
 
 self.addEventListener("install", e => {
