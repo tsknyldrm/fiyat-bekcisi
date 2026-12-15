@@ -4,6 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d1420">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FiyatBekçim">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
 <title>Fiyat Bekçim</title>
 <style>
 :root{
@@ -505,6 +512,19 @@ function toast(msg){ const t=document.getElementById("toast"); t.textContent=msg
   clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove("show"),2600); }
 
 renderAll();
+
+/* PWA: service worker + bildirim izni (iOS 16.4+ yüklü uygulamada çalışır) */
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("./sw.js").catch(()=>{});
+  navigator.serviceWorker.ready.then(()=>{
+    if(Notification.permission==="default"){
+      document.body.addEventListener("click", function askOnce(){
+        Notification.requestPermission().then(()=>{});
+        document.body.removeEventListener("click", askOnce);
+      }, {once:true});
+    }
+  });
+}
 </script>
 </body>
 </html>
